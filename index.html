@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#334960">
+<title>Spendings</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root { color-scheme: light dark; --accent: light-dark(#334960, #9db8d4); --on: light-dark(#fff, #14202c);
+  --line: light-dark(#c5ccd3, #48525c); --bad: light-dark(#b3261e, #ffb4ab); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { font: 17px/1.35 system-ui, sans-serif; margin: 0 auto; max-width: 520px;
+  padding: max(12px, env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom)); }
+form { display: grid; gap: 12px; }
+label, legend { font-size: 14px; }
+input, select, button { font: inherit; width: 100%; min-height: 46px; padding: 8px 12px; margin-top: 4px;
+  border: 1px solid var(--line); border-radius: 10px; background: Field; color: FieldText; }
+#amount { font-size: 32px; font-weight: 600; }
+.row { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
+.row > * { min-width: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+#cats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+#cats label { position: relative; }
+#cats input { position: absolute; inset: 0; opacity: 0; margin: 0; min-height: 0; height: 100%; }
+#cats span { display: block; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; }
+#cats input:checked + span, .primary { background: var(--accent); color: var(--on); border-color: var(--accent); }
+:focus-visible, #cats input:focus-visible + span { outline: 3px solid Highlight; outline-offset: 2px; }
+.primary { font-weight: 600; }
+#status { min-height: 1.4em; margin: 10px 0; }
+.bad { color: var(--bad); }
+ul { list-style: none; padding: 0; margin: 0; }
+li { border-top: 1px solid var(--line); padding: 8px 0; font-size: 15px; overflow-wrap: anywhere; }
+li button { width: auto; margin-right: 8px; }
+details { margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+<form id="entry" autocomplete="off" hidden>
+  <label>Amount (MDL)<input id="amount" inputmode="decimal" placeholder="0.00" required></label>
+  <fieldset><legend>Category</legend><div id="cats"></div></fieldset>
+  <label>Description<input id="description" maxlength="200" enterkeyhint="done"></label>
+  <div class="row">
+    <label>Paid from<select id="account"></select></label>
+    <label>Date<input id="date" type="date" required></label>
+  </div>
+  <button class="primary">Save</button>
+</form>
+<p id="status" role="status"></p>
+<ul id="queue" aria-label="Entries not in the sheet yet"></ul>
+<details id="settings">
+  <summary>Connection</summary>
+  <form id="connect">
+    <label>Web app URL<input id="url" type="url" required></label>
+    <label>Secret<input id="token" type="password" autocomplete="off" required></label>
+    <button>Connect</button>
+  </form>
+</details>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
