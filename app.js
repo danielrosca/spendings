@@ -25,6 +25,23 @@ async function call(config, body) {
   return out;
 }
 
+const kind = () => new FormData($('entry')).get('kind');
+
+function showKind() {
+  const transfer = kind() === 'transfer';
+  if (transfer && photo) closePhoto();
+  $('catset').hidden = $('catset').disabled = $('pick').hidden = transfer;
+  $('toRow').hidden = !transfer;
+  $('fromLabel').textContent = transfer ? 'From' : 'Paid from';
+}
+
+function setKind(value) {
+  for (const r of document.getElementsByName('kind')) r.checked = r.value === value;
+  showKind();
+}
+
+for (const r of document.getElementsByName('kind')) r.onchange = showKind;
+
 const pen = $('canvas').getContext('2d');
 
 function drawPhoto() {
@@ -43,7 +60,7 @@ function closePhoto() {
   $('photo').value = '';
   $('keep').checked = false;
   $('receipt').hidden = true;
-  $('pick').hidden = false;
+  $('pick').hidden = kind() === 'transfer';
 }
 
 function keepPhoto() {
@@ -134,6 +151,7 @@ function showLists() {
   $('settings').open = !lists;
   if (!lists) return;
   $('account').replaceChildren(...lists.accounts.map(a => new Option(a)));
+  $('to').replaceChildren(new Option('Choose an account', ''), ...lists.accounts.map(a => new Option(a)));
   const lastAccount = load('account', '');
   if (lists.accounts.includes(lastAccount)) $('account').value = lastAccount;
   $('cats').replaceChildren(...lists.categories.map(c => {
@@ -151,13 +169,15 @@ function showQueue() {
   $('queue').replaceChildren(...load('queue', []).map(en => {
     const li = document.createElement('li');
     li.textContent = `${en.error ? 'Not saved: ' + en.error : 'Waiting to send'} · ${en.amount} MDL · ` +
-      `${en.category} · ${en.description || 'no description'} `;
+      `${en.kind === 'transfer' ? `${en.account} to ${en.to}` : en.category} · ${en.description || 'no description'} `;
     if (en.error) {
       // Only rejected entries can be edited: a waiting one may already be in the sheet.
       li.className = 'bad';
       const fix = document.createElement('button');
       fix.textContent = 'Edit';
       fix.onclick = () => {
+        setKind(en.kind || 'spending');
+        $('to').value = en.to || '';
         $('amount').value = en.amount;
         $('description').value = en.description;
         $('account').value = en.account;
@@ -210,12 +230,19 @@ $('entry').onsubmit = e => {
     $('amount').focus();
     return;
   }
+  const transfer = kind() === 'transfer';
+  if (transfer && (!$('to').value || $('to').value === $('account').value)) {
+    status('Choose a different account to transfer to', true);
+    $('to').focus();
+    return;
+  }
   const date = $('date').value;
   const entry = {
     id: crypto.randomUUID(),
     amount: +text,
     account: $('account').value,
-    category: new FormData($('entry')).get('category'),
+    ...(transfer ? { kind: 'transfer', to: $('to').value }
+      : { kind: 'spending', category: new FormData($('entry')).get('category') }),
     description: $('description').value.trim(),
     when: `${date}T${date === today() ? clock() : '00:00'}`,
   };
@@ -231,6 +258,8 @@ $('entry').onsubmit = e => {
   }
   if (photo && $('keep').checked) keepPhoto();
   closePhoto();
+  setKind('spending');
+  $('to').value = '';
   save('account', entry.account);
   $('amount').value = $('description').value = '';
   for (const r of document.getElementsByName('category')) r.checked = false;

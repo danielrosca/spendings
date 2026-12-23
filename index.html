@@ -25,12 +25,14 @@ input, select, button { font: inherit; width: 100%; min-height: 46px; padding: 8
 .row { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
 .row > * { min-width: 0; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-#cats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-#cats label { position: relative; }
-#cats input { position: absolute; inset: 0; opacity: 0; margin: 0; min-height: 0; height: 100%; }
-#cats span { display: block; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; }
-#cats input:checked + span, .primary { background: var(--accent); color: var(--on); border-color: var(--accent); }
-:focus-visible, #cats input:focus-visible + span { outline: 3px solid Highlight; outline-offset: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chips label { position: relative; }
+.chips input { position: absolute; inset: 0; opacity: 0; margin: 0; min-height: 0; height: 100%; }
+.two label { flex: 1; text-align: center; }
+.chips legend { margin-bottom: 4px; }
+.chips span { display: block; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; }
+.chips input:checked + span, .primary { background: var(--accent); color: var(--on); border-color: var(--accent); }
+:focus-visible, .chips input:focus-visible + span { outline: 3px solid Highlight; outline-offset: 2px; }
 .primary { font-weight: 600; }
 .file { position: relative; display: block; padding: 12px; text-align: center; font-size: 17px;
   border: 1px dashed var(--line); border-radius: 10px; }
@@ -52,6 +54,10 @@ details { margin-top: 20px; }
 <body>
 <main>
 <form id="entry" autocomplete="off" hidden>
+  <fieldset class="chips two"><legend>Type</legend>
+    <label><input type="radio" name="kind" value="spending" checked><span>Spending</span></label>
+    <label><input type="radio" name="kind" value="transfer"><span>Transfer</span></label>
+  </fieldset>
   <label id="pick" class="file">Read a receipt photo<input id="photo" type="file" accept="image/*"></label>
   <section id="receipt" aria-label="Receipt photo" hidden>
     <p>Drag over anything private to black it out. The photo goes to DeepSeek, in China.</p>
@@ -62,12 +68,13 @@ details { margin-top: 20px; }
     <button type="button" id="discard">Remove photo</button>
   </section>
   <label>Amount (MDL)<input id="amount" inputmode="decimal" placeholder="0.00" required></label>
-  <fieldset><legend>Category</legend><div id="cats"></div></fieldset>
+  <fieldset id="catset"><legend>Category</legend><div id="cats" class="chips"></div></fieldset>
   <label>Description<input id="description" maxlength="200" enterkeyhint="done"></label>
   <div class="row">
-    <label>Paid from<select id="account"></select></label>
+    <label><span id="fromLabel">Paid from</span><select id="account"></select></label>
     <label>Date<input id="date" type="date" required></label>
   </div>
+  <label id="toRow" hidden>To<select id="to"></select></label>
   <button class="primary">Save</button>
 </form>
 <p id="status" role="status"></p>
