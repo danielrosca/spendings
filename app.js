@@ -7,6 +7,8 @@ const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-$
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 let dateTouched = false;
 let syncing = false;
+let photo = null; // decoded picture, kept only in memory
+let suggestion = null;
 
 function status(text, bad = false) {
   $('status').textContent = text;
@@ -22,6 +24,109 @@ async function call(config, body) {
   if (!out.ok) throw Object.assign(new Error(out.error), { fromServer: true });
   return out;
 }
+
+const pen = $('canvas').getContext('2d');
+
+function drawPhoto() {
+  // DeepSeek shrinks pictures to about 1300x1300 pixels in total, so sending more is wasted.
+  const scale = Math.min(1, Math.sqrt(1.69e6 / (photo.width * photo.height)));
+  $('canvas').width = Math.round(photo.width * scale);
+  $('canvas').height = Math.round(photo.height * scale);
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, $('canvas').width, $('canvas').height);
+  pen.drawImage(photo, 0, 0, $('canvas').width, $('canvas').height);
+}
+
+function closePhoto() {
+  photo = suggestion = null;
+  $('canvas').width = 0;
+  $('photo').value = '';
+  $('keep').checked = false;
+  $('receipt').hidden = true;
+  $('pick').hidden = false;
+}
+
+function keepPhoto() {
+  const [, data] = $('canvas').toDataURL('image/jpeg', 0.85).split(',');
+  const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], `receipt-${$('date').value}.jpg`,
+    { type: 'image/jpeg' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    navigator.share({ files: [file] }).catch(() => {}); // on iPhone: choose Save Image
+    return;
+  }
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function showScore() {
+  const s = load('scores', []);
+  const count = key => s.filter(x => x[key]).length;
+  $('score').textContent = s.length ? `Receipts read: ${s.length}. Right first time: total ${count('total')}, ` +
+    `date ${count('date')}, merchant ${count('merchant')}, category ${count('category')}.` : '';
+}
+
+$('photo').onchange = async () => {
+  const [file] = $('photo').files;
+  if (!file) return;
+  try {
+    photo = await createImageBitmap(file);
+  } catch {
+    status('This picture cannot be opened here. Try a JPEG or a screenshot.', true);
+    $('photo').value = '';
+    return;
+  }
+  drawPhoto();
+  $('receipt').hidden = false;
+  $('pick').hidden = true;
+  status('');
+};
+
+let corner = null;
+const at = e => {
+  const box = $('canvas').getBoundingClientRect();
+  return [(e.clientX - box.left) * $('canvas').width / box.width, (e.clientY - box.top) * $('canvas').height / box.height];
+};
+$('canvas').onpointerdown = e => { corner = at(e); $('canvas').setPointerCapture(e.pointerId); };
+$('canvas').onpointerup = e => {
+  if (!corner) return;
+  const [x, y] = at(e);
+  pen.fillStyle = '#000';
+  pen.fillRect(corner[0], corner[1], x - corner[0], y - corner[1]);
+  corner = null;
+};
+$('canvas').onpointercancel = () => { corner = null; };
+$('undo').onclick = drawPhoto;
+$('discard').onclick = closePhoto;
+
+$('read').onclick = async () => {
+  const mine = photo;
+  $('read').disabled = true;
+  status('Reading the receipt…');
+  try {
+    const image = $('canvas').toDataURL('image/jpeg', 0.85);
+    const { receipt } = await call(load('config', {}), { action: 'receipt', image });
+    if (photo !== mine) return; // removed while waiting
+    suggestion = receipt;
+    if (receipt.total) $('amount').value = receipt.total;
+    if (receipt.description) $('description').value = receipt.description;
+    if (receipt.date) {
+      $('date').value = receipt.date;
+      dateTouched = true;
+    }
+    for (const r of document.getElementsByName('category')) if (receipt.category) r.checked = r.value === receipt.category;
+    $('amount').scrollIntoView({ block: 'center' });
+    const missing = ['total', 'date', 'category'].filter(k => !receipt[k]);
+    const foreign = receipt.currency && !['MDL', 'LEI'].includes(receipt.currency);
+    status(foreign ? `This receipt is in ${receipt.currency}. Enter the amount in MDL.`
+      : missing.length ? `Could not read: ${missing.join(', ')}. Fill it in, then Save.`
+        : 'Check the amount, category and date, then Save.', foreign || missing.length > 0);
+  } catch (err) {
+    status(err.fromServer ? err.message : 'Could not reach the server. Type the entry instead.', true);
+  } finally {
+    $('read').disabled = false;
+  }
+};
 
 function showLists() {
   const lists = load('lists', null);
@@ -115,6 +220,17 @@ $('entry').onsubmit = e => {
     when: `${date}T${date === today() ? clock() : '00:00'}`,
   };
   save('queue', [...load('queue', []), entry]);
+  if (suggestion) {
+    save('scores', [...load('scores', []), {
+      total: suggestion.total === entry.amount,
+      date: suggestion.date === date,
+      merchant: !!suggestion.merchant && entry.description.toLowerCase().includes(suggestion.merchant.toLowerCase()),
+      category: suggestion.category === entry.category,
+    }]);
+    showScore();
+  }
+  if (photo && $('keep').checked) keepPhoto();
+  closePhoto();
   save('account', entry.account);
   $('amount').value = $('description').value = '';
   for (const r of document.getElementsByName('category')) r.checked = false;
@@ -154,6 +270,7 @@ document.addEventListener('visibilitychange', wake);
 $('url').value = load('config', {}).url ?? '';
 showLists();
 showQueue();
+showScore();
 wake();
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');

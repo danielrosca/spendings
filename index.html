@@ -32,7 +32,16 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 #cats input:checked + span, .primary { background: var(--accent); color: var(--on); border-color: var(--accent); }
 :focus-visible, #cats input:focus-visible + span { outline: 3px solid Highlight; outline-offset: 2px; }
 .primary { font-weight: 600; }
-#status { min-height: 1.4em; margin: 10px 0; }
+.file { position: relative; display: block; padding: 12px; text-align: center; font-size: 17px;
+  border: 1px dashed var(--line); border-radius: 10px; }
+.file input { position: absolute; inset: 0; margin: 0; opacity: 0; height: 100%; }
+.file:focus-within { outline: 3px solid Highlight; }
+#receipt p { margin: 0 0 8px; font-size: 14px; }
+canvas { display: block; margin: auto; max-width: 100%; max-height: 60vh; touch-action: none; cursor: crosshair; }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.check input { width: 22px; min-height: 44px; margin: 0; }
+#status { position: sticky; bottom: 0; margin: 0; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); background: Canvas; }
+#status:empty { display: none; }
 .bad { color: var(--bad); }
 ul { list-style: none; padding: 0; margin: 0; }
 li { border-top: 1px solid var(--line); padding: 8px 0; font-size: 15px; overflow-wrap: anywhere; }
@@ -43,6 +52,15 @@ details { margin-top: 20px; }
 <body>
 <main>
 <form id="entry" autocomplete="off" hidden>
+  <label id="pick" class="file">Read a receipt photo<input id="photo" type="file" accept="image/*"></label>
+  <section id="receipt" aria-label="Receipt photo" hidden>
+    <p>Drag over anything private to black it out. The photo goes to DeepSeek, in China.</p>
+    <canvas id="canvas"></canvas>
+    <div class="row"><button type="button" id="read" class="primary">Read receipt</button>
+      <button type="button" id="undo">Undo marks</button></div>
+    <label class="check"><input id="keep" type="checkbox"> Keep this photo on my device when I save</label>
+    <button type="button" id="discard">Remove photo</button>
+  </section>
   <label>Amount (MDL)<input id="amount" inputmode="decimal" placeholder="0.00" required></label>
   <fieldset><legend>Category</legend><div id="cats"></div></fieldset>
   <label>Description<input id="description" maxlength="200" enterkeyhint="done"></label>
@@ -56,6 +74,7 @@ details { margin-top: 20px; }
 <ul id="queue" aria-label="Entries not in the sheet yet"></ul>
 <details id="settings">
   <summary>Connection</summary>
+  <p id="score"></p>
   <form id="connect">
     <label>Web app URL<input id="url" type="url" required></label>
     <label>Secret<input id="token" type="password" autocomplete="off" required></label>
