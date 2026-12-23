@@ -39,10 +39,12 @@ function pickMonth() {
 }
 
 function keepState(state) {
-  save('state:' + state.month, { spending: state.spending, income: state.income });
+  save('state:' + state.month, { spending: state.spending, income: state.income, food: state.food ?? {} });
   const waiting = load('outbox', {});
   save('items', [...state.items.filter(it => !waiting[it.id]), ...Object.values(waiting)]);
   save('payments', state.payments);
+  save('waiting', state.waiting ?? []);
+  showWaiting();
   showScreens();
 }
 
@@ -50,7 +52,7 @@ async function refresh() {
   const config = load('config', null);
   if (!config) return;
   try {
-    if (!months().length) {
+    if (!months().length || !load('lists', {}).foodTypes) {
       const { ok, ...lists } = await call(config, { action: 'lists' });
       save('lists', lists);
       showLists();
@@ -303,6 +305,7 @@ function showPlan() {
   const key = JSON.stringify([month, today(), plan, items(), payments()]);
   if (key === shown) return updatePlan(); // rebuilding would drop the slider under a finger
   shown = key;
+  showFood(plan);
   rows = [];
   $('incomeList').replaceChildren(...plan.income.map(l => amountRow('income', l)));
   $('planList').replaceChildren(...plan.spending.map(l => amountRow('spending', l, plan.spending)));
@@ -413,6 +416,7 @@ $('buyAdd').onclick = () => editItem({});
 // ---- Linking a purchase to an item, on the Add screen ----
 
 function showLinks(selected = '') {
+  showProducts();
   const category = kind() === 'spending' && new FormData($('entry')).get('category');
   const mine = category ? items().filter(it => it.category === category && it.status === 'open' && (!it.repeat || next(it))) : [];
   $('linkRow').hidden = !mine.length;
@@ -445,6 +449,145 @@ function payItem(it) {
   showLinks(it.id);
   $('link').onchange();
   $('amount').focus();
+}
+
+// ---- Products on a receipt ----
+
+let products = []; // { name, price, type }, where type is a food type or, for the rest, a spending category
+
+const isFood = category => (load('lists', {}).food ?? []).includes(category);
+const chosen = () => (kind() === 'spending' ? new FormData($('entry')).get('category') : '');
+
+function showProducts() {
+  const lists = load('lists', {});
+  $('products').hidden = !products.length || !isFood(chosen());
+  $('productList').replaceChildren(...products.map(p => {
+    const group = (label, names) => el('optgroup', { label }, ...names.map(n => new Option(n, n, false, n === p.type)));
+    const price = el('input', { inputMode: 'decimal', value: p.price, ariaLabel: `Price of ${p.name}`, oninput: () => {
+      p.price = amountOf(price.value);
+      showSplit();
+    } });
+    const type = el('select', { ariaLabel: `Type of ${p.name}`, onchange: () => { p.type = type.value; showSplit(); } },
+      group('Food', lists.foodTypes), group('Not food: save as', lists.categories.filter(c => !isFood(c))));
+    return el('li', { className: 'product' }, el('span', { textContent: p.name }), price, type);
+  }));
+  showSplit();
+}
+
+// Divides the amount paid. Everything that is not food gets its own entry; food keeps the rest,
+// so the entries always add up to exactly what was paid.
+function parts() {
+  const paid = amountOf($('amount').value) || 0;
+  if ($('products').hidden) return { list: [{ category: chosen(), amount: paid }], error: '' };
+  const { foodTypes } = load('lists', {});
+  const food = products.filter(p => foodTypes.includes(p.type));
+  const other = new Map();
+  for (const p of products) {
+    if (food.includes(p)) continue;
+    const o = other.get(p.type) ?? { category: p.type, amount: 0, names: [] };
+    other.set(p.type, { ...o, amount: cents(o.amount + p.price), names: [...o.names, p.name] });
+  }
+  const rest = cents(paid - [...other.values()].reduce((n, o) => n + o.amount, 0));
+  const list = [...(rest !== 0 || food.length ? [{ category: chosen(), amount: rest, products: food }] : []), ...other.values()];
+  const error = products.some(p => Number.isNaN(p.price)) ? 'Check the product prices'
+    : list.some(x => !(x.amount > 0)) ? 'The split does not fit the amount paid. Check the prices.' : '';
+  return { list, error };
+}
+
+function showSplit() {
+  if ($('products').hidden) return;
+  const { list, error } = parts();
+  const paid = amountOf($('amount').value) || 0;
+  const sum = cents(products.reduce((n, p) => n + p.price, 0));
+  $('split').textContent = error || `Saves as: ${list.map(x => `${x.category} ${money(x.amount)}`).join(' + ')}.` +
+    (sum !== paid ? ` ⚠ The products add up to ${money(sum)}, not ${money(paid)}. The difference stays in ${chosen()}.` : '');
+  $('split').className = error || sum !== paid ? 'bad' : '';
+}
+$('amount').addEventListener('input', showSplit);
+
+function showFood(plan) {
+  const list = Object.entries(plan.food ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const known = cents(list.reduce((n, [, v]) => n + v, 0));
+  const spent = cents(plan.spending.filter(l => isFood(l.name)).reduce((n, l) => n + l.actual, 0));
+  $('foodNote').textContent = list.length ? `Based on ${money(known)} of ${money(spent)} MDL, the part with a receipt photo.`
+    : 'Nothing yet. Add a receipt photo to a Food purchase to see this.';
+  $('foodList').replaceChildren(...list.map(([name, n]) => {
+    const bar = el('i');
+    bar.style.width = `${n / list[0][1] * 100}%`;
+    return el('li', { className: 'bar' }, el('span', { textContent: name }),
+      el('b', { textContent: `${money(n)} · ${(n / known * 100).toFixed(0)}%` }), bar);
+  }));
+}
+
+// ---- Apple Pay payments waiting to be finished ----
+
+let finishing = null;
+
+function showWaiting() {
+  const sent = new Set(load('queue', []).map(en => en.waiting));
+  const list = load('waiting', []).filter(w => !sent.has(w.id));
+  $('waitingBox').hidden = !list.length;
+  const total = cents(list.reduce((n, w) => n + (w.currency === 'MDL' ? w.amount : 0), 0));
+  $('waitingTitle').textContent = `To finish: ${list.length}, ${money(total)} MDL`;
+  $('waitingList').replaceChildren(...list.map(w => {
+    const twin = list.some(o => o !== w && o.amount === w.amount && o.shop === w.shop && o.when.slice(0, 10) === w.when.slice(0, 10));
+    const facts = [w.amount ? `${money(w.amount)} ${w.currency}` : '⚠ amount not readable', `${dayName(w.when.slice(0, 10))}, ${w.when.slice(11)}`,
+      twin ? '⚠ listed twice, check it was not one payment' : ''];
+    return el('li', { className: 'item' }, el('div', {}, el('b', { textContent: w.shop || 'Unknown shop' }),
+      el('p', { textContent: facts.filter(Boolean).join(' · ') })), el('div', { className: 'pair' },
+      el('button', { type: 'button', textContent: 'Finish', ariaLabel: `Finish ${w.shop}`, onclick: () => finish(w) }),
+      el('button', { type: 'button', textContent: 'Delete', ariaLabel: `Delete ${w.shop}`, onclick: e => dropWaiting(w, e.target) })));
+  }));
+}
+
+function finish(w) {
+  if (photo) closePhoto();
+  setKind('spending');
+  const last = load('shops', {})[w.shop] ?? {};
+  const account = load('cards', {})[w.card];
+  $('amount').value = w.currency === 'MDL' && w.amount ? w.amount : '';
+  $('description').value = last.description ?? w.shop;
+  $('date').value = w.when.slice(0, 10);
+  dateTouched = true;
+  if (load('lists', {}).accounts.includes(account)) $('account').value = account;
+  for (const r of document.getElementsByName('category')) r.checked = r.value === last.category;
+  showLinks();
+  finishing = w;
+  $('finishing').hidden = false;
+  $('finishingText').textContent = `Finishing ${w.shop || 'a payment'} · ${w.amount ? `${money(w.amount)} ${w.currency}` : 'amount unknown'} · card: ${w.card || 'unknown'}`;
+  $('finishing').scrollIntoView({ block: 'start' });
+  status(w.currency !== 'MDL' ? `Paid in ${w.currency}. Enter the amount in MDL.`
+    : account ? '' : 'Check "Paid from". The app will remember it for this card.');
+}
+
+function stopFinishing() {
+  finishing = null;
+  $('finishing').hidden = true;
+}
+$('finishStop').onclick = () => {
+  stopFinishing();
+  $('amount').value = $('description').value = '';
+  $('date').value = today();
+  dateTouched = false;
+  status('');
+};
+
+// What was chosen this time is suggested next time, for the same card and the same shop.
+function learn(entry) {
+  if (finishing.card) save('cards', { ...load('cards', {}), [finishing.card]: entry.account });
+  if (finishing.shop) save('shops', { ...load('shops', {}), [finishing.shop]: { category: entry.category, description: entry.description } });
+}
+
+async function dropWaiting(w, button) {
+  button.disabled = true;
+  try {
+    save('waiting', (await call(load('config', {}), { action: 'drop', id: w.id })).waiting);
+    if (finishing?.id === w.id) $('finishStop').onclick();
+    status(`Deleted ${w.shop}. The "Waiting" tab in the sheet still has it.`);
+  } catch (err) {
+    status(err.fromServer ? err.message : 'No connection. Delete it when you are online.', true);
+  }
+  showWaiting();
 }
 
 // ---- Switching screens ----

@@ -19,7 +19,7 @@ function status(text, bad = false) {
 async function call(config, body) {
   // A plain string body avoids a CORS preflight, which Apps Script cannot answer.
   const res = await fetch(config.url, {
-    method: 'POST', body: JSON.stringify({ ...body, token: config.token }), signal: AbortSignal.timeout(40000),
+    method: 'POST', body: JSON.stringify({ ...body, token: config.token }), signal: AbortSignal.timeout(body.action === 'receipt' ? 90000 : 40000),
   });
   const out = await res.json();
   if (!out.ok) throw Object.assign(new Error(out.error), { fromServer: true });
@@ -73,6 +73,8 @@ function drawPhoto() {
 
 function closePhoto() {
   photo = suggestion = null;
+  products = [];
+  showProducts();
   $('canvas').width = 0;
   $('photo').value = '';
   $('keep').checked = false;
@@ -142,20 +144,22 @@ $('read').onclick = async () => {
     const { receipt } = await call(load('config', {}), { action: 'receipt', image });
     if (photo !== mine) return; // removed while waiting
     suggestion = receipt;
-    if (receipt.total) $('amount').value = receipt.total;
+    if (receipt.total && !finishing?.amount) $('amount').value = receipt.total;
     if (receipt.description) $('description').value = receipt.description;
     if (receipt.date) {
       $('date').value = receipt.date;
       dateTouched = true;
     }
+    products = receipt.currency && !['MDL', 'LEI'].includes(receipt.currency) ? [] : receipt.products ?? [];
     for (const r of document.getElementsByName('category')) if (receipt.category) r.checked = r.value === receipt.category;
     showLinks();
     $('amount').scrollIntoView({ block: 'center' });
     const missing = ['total', 'date', 'category'].filter(k => !receipt[k]);
+    const differs = finishing?.amount && receipt.total && receipt.total !== finishing.amount;
     const foreign = receipt.currency && !['MDL', 'LEI'].includes(receipt.currency);
-    status(foreign ? `This receipt is in ${receipt.currency}. Enter the amount in MDL.`
+    status(differs ? `The receipt says ${receipt.total}, but you paid ${finishing.amount}. Is it the right receipt?` : foreign ? `This receipt is in ${receipt.currency}. Enter the amount in MDL.`
       : missing.length ? `Could not read: ${missing.join(', ')}. Fill it in, then Save.`
-        : 'Check the amount, category and date, then Save.', foreign || missing.length > 0);
+        : 'Check the amount, category and date, then Save.', differs || foreign || missing.length > 0);
   } catch (err) {
     status(err.fromServer ? err.message : 'Could not reach the server. Type the entry instead.', true);
   } finally {
@@ -177,6 +181,7 @@ function showLists() {
 }
 
 function showQueue() {
+  showWaiting();
   $('queue').replaceChildren(...load('queue', []).map(en => {
     const li = document.createElement('li');
     li.textContent = `${en.error ? 'Not saved: ' + en.error : 'Waiting to send'} · ${en.amount} MDL · ` +
@@ -184,6 +189,10 @@ function showQueue() {
     if (en.error) {
       // Only rejected entries can be edited: a waiting one may already be in the sheet.
       li.className = 'bad';
+      const remove = () => {
+        save('queue', load('queue', []).filter(q => q.id !== en.id));
+        showQueue();
+      };
       const fix = document.createElement('button');
       fix.textContent = 'Edit';
       fix.onclick = () => {
@@ -197,10 +206,14 @@ function showQueue() {
         for (const r of document.getElementsByName('category')) r.checked = r.value === en.category;
         showLinks(en.item);
         $('done').checked = !!en.itemDone;
-        save('queue', load('queue', []).filter(q => q.id !== en.id));
-        showQueue();
+        stopFinishing();
+        if (en.waiting) finishing = { id: en.waiting, when: en.when };
+        remove();
       };
-      li.append(document.createElement('br'), fix);
+      const drop = document.createElement('button');
+      drop.textContent = 'Remove';
+      drop.onclick = remove;
+      li.append(document.createElement('br'), fix, drop);
     }
     return li;
   }));
@@ -258,6 +271,11 @@ $('entry').onsubmit = e => {
     $('to').focus();
     return;
   }
+  const { list, error } = parts();
+  if (error) {
+    status(error, true);
+    return;
+  }
   const date = $('date').value;
   const item = kind() === 'spending' ? linked() : null;
   const entry = {
@@ -268,11 +286,21 @@ $('entry').onsubmit = e => {
       : { kind: kind(), category: new FormData($('entry')).get('category') }),
     ...(item && { item: item.id, expected: item.expected, itemDone: item.repeat || $('done').checked }),
     description: $('description').value.trim(),
-    when: `${date}T${date === today() ? clock() : '00:00'}`,
+    when: finishing?.when.startsWith(date) ? finishing.when : `${date}T${date === today() ? clock() : '00:00'}`,
+    ...(finishing && kind() !== 'transfer' && { waiting: finishing.id }),
   };
-  save('queue', [...load('queue', []), entry]);
+  // A split receipt becomes one entry per category. They share a group, so one waiting payment covers them all.
+  const entries = list.length < 2 && !list[0].products ? [entry] : list.map((x, i) => ({
+    ...entry, id: i ? crypto.randomUUID() : entry.id, group: entry.id, amount: x.amount, category: x.category,
+    description: (x.names ? `${x.names.join(', ')} (${entry.description})` : entry.description).slice(0, 200),
+    ...(x.products?.length && { products: x.products }),
+    ...(i && { item: undefined, expected: undefined, itemDone: undefined }),
+  }));
+  save('queue', [...load('queue', []), ...entries]);
+  if (entry.waiting) learn(entry);
+  stopFinishing();
   if (item) { // shown at once; the sheet confirms it after sending
-    save('payments', [...payments(), { item: item.id, amount, expected: item.expected, month: date.slice(0, 7) }]);
+    save('payments', [...payments(), { item: item.id, amount: entries[0].amount, expected: item.expected, month: date.slice(0, 7) }]);
     if (entry.itemDone && !item.repeat) save('items', items().map(it => (it.id === item.id ? { ...it, status: 'done' } : it)));
   }
   if (suggestion) {
@@ -306,7 +334,7 @@ $('connect').onsubmit = async e => {
   try {
     const { ok, ...lists } = await call(config, { action: 'lists' });
     if (config.url !== load('config', {}).url) { // another spreadsheet: forget the old one's plan
-      for (const key of Object.keys(localStorage)) if (/^(state:|items$|payments$|drafts$)/.test(key)) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage)) if (/^(state:|waiting$|items$|payments$|drafts$)/.test(key)) localStorage.removeItem(key);
     }
     save('config', config);
     save('lists', lists);
@@ -328,7 +356,10 @@ function wake() {
 
 $('date').onchange = () => { dateTouched = true; };
 addEventListener('online', wake);
-document.addEventListener('visibilitychange', wake);
+document.addEventListener('visibilitychange', () => {
+  wake();
+  if (!document.hidden) refresh(); // a payment may have arrived meanwhile
+});
 addEventListener('load', () => { // plan.js is ready by then
   $('url').value = load('config', {}).url ?? '';
   showLists();

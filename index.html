@@ -79,6 +79,17 @@ dd { margin: 0 0 6px; font-size: 19px; font-weight: 600; }
 .line p, .item p { margin: 4px 0 0; font-size: 14px; }
 .line details { margin-top: 0; font-size: 15px; }
 summary { padding: 10px 0; }
+.product { display: grid; grid-template-columns: 1fr 96px; gap: 0 8px; align-items: center; }
+.product select { grid-column: 1 / -1; }
+#split { font-size: 15px; margin: 8px 0 0; }
+.bar { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+.bar i { grid-column: 1 / -1; height: 10px; border-radius: 0 4px 4px 0; background: var(--c1); min-width: 2px; }
+#foodNote { margin: 0 0 8px; font-size: 14px; }
+#waitingTitle { margin-top: 0; }
+#waitingBox { margin-bottom: 18px; }
+#finishing { display: flex; gap: 8px; align-items: center; margin: 0; }
+#finishing span { flex: 1; }
+#finishing button { width: auto; margin: 0; }
 .item { display: flex; gap: 8px; align-items: center; }
 .item > div:first-child { flex: 1; min-width: 0; }
 .item button { width: auto; margin: 0; font-size: 15px; }
@@ -95,12 +106,17 @@ dialog h2 { margin-top: 0; }
   <button type="button" id="go-buy">To buy</button>
 </nav>
 <div id="add">
+<section id="waitingBox" aria-labelledby="waitingTitle" hidden>
+  <h2 id="waitingTitle"></h2>
+  <ul id="waitingList"></ul>
+</section>
 <form id="entry" autocomplete="off" hidden>
   <fieldset class="chips two"><legend>Type</legend>
     <label><input type="radio" name="kind" value="spending" checked><span>Spending</span></label>
     <label><input type="radio" name="kind" value="transfer"><span>Transfer</span></label>
     <label id="incomeKind"><input type="radio" name="kind" value="income"><span>Income</span></label>
   </fieldset>
+  <p id="finishing" hidden><span id="finishingText"></span> <button type="button" id="finishStop">Cancel</button></p>
   <label id="pick" class="file">Read a receipt photo<input id="photo" type="file" accept="image/*"></label>
   <section id="receipt" aria-label="Receipt photo" hidden>
     <p>Drag over anything private to black it out. The photo goes to DeepSeek, in China.</p>
@@ -112,6 +128,11 @@ dialog h2 { margin-top: 0; }
   </section>
   <label>Amount (MDL)<input id="amount" inputmode="decimal" placeholder="0.00" required></label>
   <fieldset id="catset"><legend>Category</legend><div id="cats" class="chips"></div></fieldset>
+  <section id="products" aria-labelledby="productsTitle" hidden>
+    <h2 id="productsTitle">Products</h2>
+    <ul id="productList"></ul>
+    <p id="split" role="status"></p>
+  </section>
   <label id="linkRow" hidden>Planned item<select id="link"></select></label>
   <label id="doneRow" class="check" hidden><input id="done" type="checkbox"> Fully paid, tick it off</label>
   <label>Description<input id="description" maxlength="200" enterkeyhint="done"></label>
@@ -151,6 +172,7 @@ dialog h2 { margin-top: 0; }
         <button type="button" id="planUndo" hidden>Undo</button></div>
     </div>
     <details><summary>Planned income</summary><ul id="incomeList"></ul></details>
+    <details id="foodBox"><summary>What the food was</summary><p id="foodNote"></p><ul id="foodList"></ul></details>
     <h2>Planned spending</h2>
     <ul id="planList"></ul>
   </div>
