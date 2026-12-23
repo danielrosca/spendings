@@ -49,14 +49,57 @@ ul { list-style: none; padding: 0; margin: 0; }
 li { border-top: 1px solid var(--line); padding: 8px 0; font-size: 15px; overflow-wrap: anywhere; }
 li button { width: auto; margin-right: 8px; }
 details { margin-top: 20px; }
+:root { --c0: light-dark(#a3a9af, #6c737a); --c1: light-dark(#257de0, #338ced); --c2: light-dark(#f47230, #e76624);
+  --c3: light-dark(#00b894, #00a888); --c4: light-dark(#f2a600, #d28e05); --c5: light-dark(#ee7fac, #e24d8b);
+  --c6: light-dark(#008a17, #0aac23); --c7: light-dark(#6a4ce2, #9887ef); }
+nav, .months, .pair { display: flex; gap: 6px; }
+nav { margin-bottom: 12px; }
+nav button[aria-current] { background: var(--accent); color: var(--on); font-weight: 600; }
+.months button { width: 60px; }
+.months button:disabled { opacity: .35; }
+#chart { position: sticky; top: 0; z-index: 1; background: Canvas; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sum { display: grid; grid-template-columns: 150px 1fr; gap: 14px; align-items: center; }
+.sum svg { grid-column: 1; width: 150px; height: 150px; }
+.sum circle { transform: rotate(-90deg); transform-origin: 50px 50px; cursor: pointer; }
+.sum > * { grid-row: 1; }
+.sum > dl { grid-column: 2; }
+#middle { grid-column: 1; justify-self: center; width: 78px; text-align: center; font-size: 11px; line-height: 1.15; pointer-events: none; }
+#middle b { display: block; font-size: 16px; }
+dl { margin: 0; }
+dt { font-size: 13px; }
+dd { margin: 0 0 6px; font-size: 19px; font-weight: 600; }
+.line { padding: 12px 0; }
+.head { display: flex; align-items: center; gap: 8px; }
+.head i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.head span { flex: 1; font-weight: 600; }
+.set { display: grid; grid-template-columns: 1fr 96px 62px; gap: 8px; align-items: center; }
+.set.plain { grid-template-columns: 1fr; }
+.set input, .set button { margin: 4px 0 0; padding: 8px; }
+.set input[type=range] { padding: 0; accent-color: var(--accent); }
+.line p, .item p { margin: 4px 0 0; font-size: 14px; }
+.line details { margin-top: 0; font-size: 15px; }
+summary { padding: 10px 0; }
+.item { display: flex; gap: 8px; align-items: center; }
+.item > div:first-child { flex: 1; min-width: 0; }
+.item button { width: auto; margin: 0; font-size: 15px; }
+h2 { font-size: 17px; margin: 18px 0 6px; }
+dialog { width: min(480px, 94vw); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+dialog h2 { margin-top: 0; }
 </style>
 </head>
 <body>
 <main>
+<nav id="nav" aria-label="Screens" hidden>
+  <button type="button" id="go-add" aria-current="page">Add</button>
+  <button type="button" id="go-plan">Plan</button>
+  <button type="button" id="go-buy">To buy</button>
+</nav>
+<div id="add">
 <form id="entry" autocomplete="off" hidden>
   <fieldset class="chips two"><legend>Type</legend>
     <label><input type="radio" name="kind" value="spending" checked><span>Spending</span></label>
     <label><input type="radio" name="kind" value="transfer"><span>Transfer</span></label>
+    <label id="incomeKind"><input type="radio" name="kind" value="income"><span>Income</span></label>
   </fieldset>
   <label id="pick" class="file">Read a receipt photo<input id="photo" type="file" accept="image/*"></label>
   <section id="receipt" aria-label="Receipt photo" hidden>
@@ -69,6 +112,8 @@ details { margin-top: 20px; }
   </section>
   <label>Amount (MDL)<input id="amount" inputmode="decimal" placeholder="0.00" required></label>
   <fieldset id="catset"><legend>Category</legend><div id="cats" class="chips"></div></fieldset>
+  <label id="linkRow" hidden>Planned item<select id="link"></select></label>
+  <label id="doneRow" class="check" hidden><input id="done" type="checkbox"> Fully paid, tick it off</label>
   <label>Description<input id="description" maxlength="200" enterkeyhint="done"></label>
   <div class="row">
     <label><span id="fromLabel">Paid from</span><select id="account"></select></label>
@@ -77,7 +122,6 @@ details { margin-top: 20px; }
   <label id="toRow" hidden>To<select id="to"></select></label>
   <button class="primary">Save</button>
 </form>
-<p id="status" role="status"></p>
 <ul id="queue" aria-label="Entries not in the sheet yet"></ul>
 <details id="settings">
   <summary>Connection</summary>
@@ -88,7 +132,53 @@ details { margin-top: 20px; }
     <button>Connect</button>
   </form>
 </details>
+</div>
+<section id="plan" aria-label="Plan" hidden>
+  <div class="months"><button type="button" id="monthBack" aria-label="Previous month">‹</button>
+    <select id="monthPick" aria-label="Month"></select>
+    <button type="button" id="monthNext" aria-label="Next month">›</button></div>
+  <div id="planBody">
+    <div id="chart">
+      <div class="sum">
+        <svg viewBox="0 0 100 100" role="img" aria-label="Share of planned spending per category. The list below has the same numbers.">
+          <g id="slices"></g></svg>
+        <div id="middle" aria-live="off"><b id="pieBig"></b><span id="pieSmall"></span></div>
+        <dl><div><dt>Planned income</dt><dd id="sumIncome"></dd></div>
+          <div><dt>Planned spending</dt><dd id="sumPlanned"></dd></div>
+          <div><dt id="leftLabel"></dt><dd id="sumLeft"></dd></div></dl>
+      </div>
+      <div class="pair"><button type="button" id="planSave" class="primary" hidden></button>
+        <button type="button" id="planUndo" hidden>Undo</button></div>
+    </div>
+    <details><summary>Planned income</summary><ul id="incomeList"></ul></details>
+    <h2>Planned spending</h2>
+    <ul id="planList"></ul>
+  </div>
+</section>
+<section id="buy" aria-label="To buy" hidden>
+  <button type="button" id="buyAdd" class="primary">Add something to buy</button>
+  <div id="buyList"></div>
+  <details id="bought"><summary>Bought</summary><ul id="boughtList"></ul></details>
+</section>
+<p id="status" role="status"></p>
+<dialog id="itemWindow" aria-labelledby="itemTitle">
+  <h2 id="itemTitle"></h2>
+  <form id="itemForm" autocomplete="off" novalidate>
+    <label>Name<input id="itemName" maxlength="80"></label>
+    <label>Category<select id="itemCategory"></select></label>
+    <label>Expected cost (MDL)<input id="itemCost" inputmode="decimal" placeholder="Optional"></label>
+    <label>Date to pay or buy by<input id="itemDue" type="date"></label>
+    <label class="check"><input id="itemRepeat" type="checkbox"> Repeats every month</label>
+    <label id="lastRow">Last month, if it ends<input id="itemLast" type="month" placeholder="2027-08"></label>
+    <p id="itemError" class="bad" role="alert"></p>
+    <button class="primary">Save item</button>
+    <button type="button" id="itemReopen">Not finished, put it back</button>
+    <button type="button" id="itemRemove">Remove item</button>
+    <button type="button" id="itemClose">Cancel</button>
+  </form>
+</dialog>
 </main>
 <script src="app.js"></script>
+<script src="plan.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-$
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 let dateTouched = false;
 let syncing = false;
+let again = false; // something was saved while a send was running
 let photo = null; // decoded picture, kept only in memory
 let suggestion = null;
 
@@ -29,10 +30,26 @@ const kind = () => new FormData($('entry')).get('kind');
 
 function showKind() {
   const transfer = kind() === 'transfer';
-  if (transfer && photo) closePhoto();
-  $('catset').hidden = $('catset').disabled = $('pick').hidden = transfer;
+  if (kind() !== 'spending' && photo) closePhoto();
+  $('pick').hidden = kind() !== 'spending';
+  $('catset').hidden = $('catset').disabled = transfer;
+  showCats();
   $('toRow').hidden = !transfer;
-  $('fromLabel').textContent = transfer ? 'From' : 'Paid from';
+  $('fromLabel').textContent = transfer ? 'From' : kind() === 'income' ? 'Received in' : 'Paid from';
+}
+
+function showCats() {
+  const lists = load('lists', {});
+  $('cats').replaceChildren(...((kind() === 'income' ? lists.income : lists.categories) ?? []).map(c => {
+    const label = document.createElement('label');
+    const input = Object.assign(document.createElement('input'),
+      { type: 'radio', name: 'category', value: c, required: true, onchange: () => showLinks() });
+    const span = document.createElement('span');
+    span.textContent = c;
+    label.append(input, span);
+    return label;
+  }));
+  showLinks();
 }
 
 function setKind(value) {
@@ -60,7 +77,7 @@ function closePhoto() {
   $('photo').value = '';
   $('keep').checked = false;
   $('receipt').hidden = true;
-  $('pick').hidden = kind() === 'transfer';
+  $('pick').hidden = kind() !== 'spending';
 }
 
 function keepPhoto() {
@@ -132,6 +149,7 @@ $('read').onclick = async () => {
       dateTouched = true;
     }
     for (const r of document.getElementsByName('category')) if (receipt.category) r.checked = r.value === receipt.category;
+    showLinks();
     $('amount').scrollIntoView({ block: 'center' });
     const missing = ['total', 'date', 'category'].filter(k => !receipt[k]);
     const foreign = receipt.currency && !['MDL', 'LEI'].includes(receipt.currency);
@@ -147,22 +165,15 @@ $('read').onclick = async () => {
 
 function showLists() {
   const lists = load('lists', null);
-  $('entry').hidden = !lists;
+  $('entry').hidden = $('nav').hidden = !lists;
   $('settings').open = !lists;
   if (!lists) return;
+  $('incomeKind').hidden = !lists.income; // an older backend cannot store income
   $('account').replaceChildren(...lists.accounts.map(a => new Option(a)));
   $('to').replaceChildren(new Option('Choose an account', ''), ...lists.accounts.map(a => new Option(a)));
   const lastAccount = load('account', '');
   if (lists.accounts.includes(lastAccount)) $('account').value = lastAccount;
-  $('cats').replaceChildren(...lists.categories.map(c => {
-    const label = document.createElement('label');
-    const input = Object.assign(document.createElement('input'),
-      { type: 'radio', name: 'category', value: c, required: true });
-    const span = document.createElement('span');
-    span.textContent = c;
-    label.append(input, span);
-    return label;
-  }));
+  showCats();
 }
 
 function showQueue() {
@@ -184,6 +195,8 @@ function showQueue() {
         $('date').value = en.when.slice(0, 10);
         dateTouched = true;
         for (const r of document.getElementsByName('category')) r.checked = r.value === en.category;
+        showLinks(en.item);
+        $('done').checked = !!en.itemDone;
         save('queue', load('queue', []).filter(q => q.id !== en.id));
         showQueue();
       };
@@ -195,12 +208,17 @@ function showQueue() {
 
 async function sync() {
   const config = load('config', null);
-  const batch = load('queue', []).filter(en => !en.error).slice(0, 100);
-  if (syncing || !config || !batch.length) return;
+  const waiting = () => load('queue', []).filter(en => !en.error).slice(0, 100);
+  const edits = Object.keys(load('outbox', {})).length;
+  if (syncing) again = true;
+  if (syncing || !config || !(edits || waiting().length)) return;
   syncing = true;
   let sent = false;
   status('Sending…');
   try {
+    if (edits) await sendItems(config); // first, so a payment always finds its item in the sheet
+    const batch = waiting();
+    if (!batch.length) return;
     const { results } = await call(config, { action: 'add', entries: batch });
     const byId = new Map(results.map(r => [r.id, r]));
     // Re-read the queue: entries may have been added while this was in flight.
@@ -219,13 +237,17 @@ async function sync() {
     syncing = false;
     showQueue();
   }
-  if (sent) sync();
+  if (sent || again) {
+    again = false;
+    await sync();
+    refresh();
+  }
 }
 
 $('entry').onsubmit = e => {
   e.preventDefault();
-  const text = $('amount').value.replace(/\s/g, '').replace(',', '.');
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(text) || !(+text > 0 && +text <= 1000000)) {
+  const amount = amountOf($('amount').value);
+  if (!(amount > 0 && amount <= 1000000)) {
     status('Enter an amount like 45 or 45,50', true);
     $('amount').focus();
     return;
@@ -237,16 +259,22 @@ $('entry').onsubmit = e => {
     return;
   }
   const date = $('date').value;
+  const item = kind() === 'spending' ? linked() : null;
   const entry = {
     id: crypto.randomUUID(),
-    amount: +text,
+    amount,
     account: $('account').value,
     ...(transfer ? { kind: 'transfer', to: $('to').value }
-      : { kind: 'spending', category: new FormData($('entry')).get('category') }),
+      : { kind: kind(), category: new FormData($('entry')).get('category') }),
+    ...(item && { item: item.id, expected: item.expected, itemDone: item.repeat || $('done').checked }),
     description: $('description').value.trim(),
     when: `${date}T${date === today() ? clock() : '00:00'}`,
   };
   save('queue', [...load('queue', []), entry]);
+  if (item) { // shown at once; the sheet confirms it after sending
+    save('payments', [...payments(), { item: item.id, amount, expected: item.expected, month: date.slice(0, 7) }]);
+    if (entry.itemDone && !item.repeat) save('items', items().map(it => (it.id === item.id ? { ...it, status: 'done' } : it)));
+  }
   if (suggestion) {
     save('scores', [...load('scores', []), {
       total: suggestion.total === entry.amount,
@@ -265,6 +293,7 @@ $('entry').onsubmit = e => {
   for (const r of document.getElementsByName('category')) r.checked = false;
   $('date').value = today();
   dateTouched = false;
+  showLinks();
   document.activeElement.blur();
   showQueue();
   sync();
@@ -275,13 +304,17 @@ $('connect').onsubmit = async e => {
   const config = { url: $('url').value.trim(), token: $('token').value.trim() };
   status('Connecting…');
   try {
-    const { categories, accounts } = await call(config, { action: 'lists' });
+    const { ok, ...lists } = await call(config, { action: 'lists' });
+    if (config.url !== load('config', {}).url) { // another spreadsheet: forget the old one's plan
+      for (const key of Object.keys(localStorage)) if (/^(state:|items$|payments$|drafts$)/.test(key)) localStorage.removeItem(key);
+    }
     save('config', config);
-    save('lists', { categories, accounts });
+    save('lists', lists);
     $('token').value = '';
     showLists();
     status('Connected');
-    sync();
+    await sync();
+    refresh();
   } catch (err) {
     status(err.fromServer ? err.message : 'Could not reach that URL', true);
   }
@@ -296,10 +329,13 @@ function wake() {
 $('date').onchange = () => { dateTouched = true; };
 addEventListener('online', wake);
 document.addEventListener('visibilitychange', wake);
-$('url').value = load('config', {}).url ?? '';
-showLists();
-showQueue();
-showScore();
-wake();
+addEventListener('load', () => { // plan.js is ready by then
+  $('url').value = load('config', {}).url ?? '';
+  showLists();
+  showQueue();
+  showScore();
+  wake();
+  refresh();
+});
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');

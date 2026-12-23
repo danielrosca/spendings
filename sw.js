@@ -1,6 +1,6 @@
 // Opens instantly and offline from cache, and refreshes the cache in the background.
 const CACHE = 'spendings';
-const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon.png'];
+const FILES = ['./', 'index.html', 'app.js', 'plan.js', 'manifest.webmanifest', 'icon.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))));
 self.addEventListener('fetch', e => {
